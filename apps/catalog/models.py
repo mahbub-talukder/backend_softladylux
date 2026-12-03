@@ -171,3 +171,49 @@ class SizeChart(TimeStampedModel):
     name = models.CharField(max_length=60)
     type = models.CharField(max_length=10, choices=TYPES, unique=True)
     rows = models.JSONField(default=dict)
+
+
+class ColourSwatch(TimeStampedModel):
+    """CAT-33 (v1.12): the owner's colour library. The product form offers these as one-click
+    colour chips, so the same name + swatch is not re-entered for every product."""
+
+    name = models.CharField(max_length=40)
+    hex = models.CharField(max_length=7)
+    sort = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["sort", "id"]
+        constraints = [models.UniqueConstraint(Lower("name"), name="uniq_swatch_name")]
+
+    def __str__(self):
+        return self.name
+
+
+class ReviewStatus(models.TextChoices):
+    PENDING = "pending", "Pending"
+    APPROVED = "approved", "Approved"
+    REJECTED = "rejected", "Rejected"
+
+
+class Review(TimeStampedModel):
+    """REV-01..REV-03 (v1.12): anyone may review a product; a review is public only after the
+    owner approves it (ADM-15). `ip` is kept for abuse handling only and never shown publicly."""
+
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="reviews")
+    name = models.CharField(max_length=60)
+    rating = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(5)])
+    comment = models.TextField(max_length=1000)
+    status = models.CharField(max_length=10, choices=ReviewStatus.choices,
+                              default=ReviewStatus.PENDING, db_index=True)
+    customer = models.ForeignKey("accounts.User", null=True, blank=True, on_delete=models.SET_NULL,
+                                 related_name="+")
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    moderated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["product", "status"])]
+
+    def __str__(self):
+        return f"{self.product_id} · {self.rating}★ · {self.name}"

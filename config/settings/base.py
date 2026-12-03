@@ -102,6 +102,7 @@ REST_FRAMEWORK = {
         "sms_send": "30/hour",
         # CRR-02 / CRR-08 (v1.7): Steadfast test button and webhook receiver
         "courier_ping": "20/hour", "steadfast_webhook": "300/min",
+        "review": "5/hour",  # REV-01 (v1.12): public review form
     },
 }
 

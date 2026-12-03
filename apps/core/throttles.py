@@ -26,3 +26,4 @@ SmsTestThrottle = scoped("sms_test")  # ACC-02: each test SMS costs credit
 SmsSendThrottle = scoped("sms_send")  # v1.11: manual SMS from the SMS log page
 CourierPingThrottle = scoped("courier_ping")  # CRR-02
 SteadfastWebhookThrottle = scoped("steadfast_webhook")  # CRR-08
+ReviewThrottle = scoped("review")  # REV-01 (v1.12): anyone may post a review, so cap it per IP

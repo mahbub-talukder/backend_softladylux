@@ -32,6 +32,9 @@ CATALOGUE = [
     # NTF-07 / ADM-14 (v1.11): SMS log (receiver numbers and message text, read-only).
     ("sms_log.view", "Settings", "SMS log: every SMS sent, its source and status", False, True),
     # v1.11 owner request: send a one-off SMS from the SMS log page (each SMS costs credit).
+    # ADM-15 (v1.12): approve / reject customer product reviews (what the storefront shows).
+    ("reviews.manage", "Catalogue", "Approve, reject and delete customer product reviews",
+     False, False),
     ("sms.send", "Settings", "Send an SMS to any number from the SMS log page", False, True),
 ]
 CODES = [c[0] for c in CATALOGUE]

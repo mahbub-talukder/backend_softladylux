@@ -7,6 +7,8 @@ router = SimpleRouter()
 router.register("categories", v.CategoryViewSet, basename="admin-category")
 router.register("products", v.ProductViewSet, basename="admin-product")
 router.register("size-charts", v.SizeChartViewSet, basename="admin-size-chart")
+router.register("colours", v.ColourSwatchViewSet, basename="admin-colour")  # CAT-33 (v1.12)
+router.register("reviews", v.ReviewViewSet, basename="admin-review")  # ADM-15 (v1.12)
 
 variants = v.VariantViewSet.as_view({"get": "list", "post": "create"})
 variant = v.VariantViewSet.as_view({"patch": "partial_update"})

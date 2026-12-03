@@ -7,7 +7,17 @@ from rest_framework import serializers
 from apps.core.serializers import MediaRefField
 
 from . import services
-from .models import Category, Product, ProductImage, SizeChart, SubCategory, Variant
+from .colours import hex_for
+from .models import (
+    Category,
+    ColourSwatch,
+    Product,
+    ProductImage,
+    Review,
+    SizeChart,
+    SubCategory,
+    Variant,
+)
 
 
 class SubCategorySerializer(serializers.ModelSerializer):
@@ -126,6 +136,15 @@ class VariantSerializer(serializers.ModelSerializer):
         if v and not HEX_RE.match(v):
             raise serializers.ValidationError("Colour must be a hex value like #RRGGBB.")
         return v.upper()
+
+    def validate(self, data):
+        # CAT-28 (v1.12): a named colour always gets a swatch (library, then well-known names),
+        # so the storefront never paints a blank (white-looking) swatch.
+        name = data.get("color_name", getattr(self.instance, "color_name", ""))
+        if name and not data.get("color_hex", getattr(self.instance, "color_hex", "")):
+            library = {n.lower(): h for n, h in ColourSwatch.objects.values_list("name", "hex")}
+            data["color_hex"] = hex_for(name, library)
+        return data
 
 
 class ImageSerializer(serializers.ModelSerializer):
@@ -316,3 +335,47 @@ class SizeChartSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"rows": "Sizes must be ordered smallest to largest."})
         return data
+
+
+class ColourSwatchSerializer(serializers.ModelSerializer):
+    """CAT-33 (v1.12): colour library row; name unique (case-insensitive), hex #RRGGBB."""
+
+    class Meta:
+        model = ColourSwatch
+        fields = ["id", "name", "hex", "sort", "is_active"]
+        validators: list = []  # case-insensitive uniqueness is checked below with a clear message
+
+    def validate_name(self, v):
+        v = v.strip()
+        if not 1 <= len(v) <= 40:
+            raise serializers.ValidationError("Use 1-40 characters.")
+        clash = ColourSwatch.objects.filter(name__iexact=v)
+        if self.instance:
+            clash = clash.exclude(pk=self.instance.pk)
+        if clash.exists():
+            raise serializers.ValidationError(f'"{v}" is already in the colour library.')
+        return v
+
+    def validate_hex(self, v):
+        from apps.core.theme import HEX_RE
+
+        if not HEX_RE.match(v or ""):
+            raise serializers.ValidationError("Colour must be a hex value like #RRGGBB.")
+        return v.upper()
+
+
+class AdminReviewSerializer(serializers.ModelSerializer):
+    """ADM-15 (v1.12): moderation list row. Only `status` is writable by staff."""
+
+    product = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Review
+        fields = ["id", "product", "name", "rating", "comment", "status", "created_at",
+                  "moderated_at"]
+        read_only_fields = ["name", "rating", "comment", "created_at", "moderated_at"]
+
+    def get_product(self, obj):
+        img = obj.product.images.first()
+        return {"id": obj.product_id, "name": obj.product.name, "slug": obj.product.slug,
+                "image": img.media.file.url if img else None}

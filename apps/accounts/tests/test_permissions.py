@@ -8,7 +8,7 @@ pytestmark = pytest.mark.django_db
 
 
 def test_catalogue_has_19_codes_and_defaults():
-    assert len(perms.CODES) == 19  # §2.2: 15 + courier.* (v1.7), sms_log.view, sms.send (v1.11)
+    assert len(perms.CODES) == 20  # §2.2: 15 + courier.* (v1.7), sms_log.view, sms.send (v1.11), reviews.manage (v1.12)
     assert set(perms.DEFAULT_CODES) == {
         "dashboard.view", "orders.view", "orders.manage", "payments.verify", "products.view",
         "products.manage", "inventory.view", "inventory.adjust", "courier.view"}

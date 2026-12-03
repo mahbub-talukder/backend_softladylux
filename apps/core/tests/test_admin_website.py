@@ -119,7 +119,7 @@ def test_simple_content_crud(as_user, owner, path, body):  # WEB-04/05/08
 def test_pages_edit_only(as_user, owner):  # WEB-07
     c = as_user(owner)
     p = Page.objects.get(slug="about")
-    assert len(c.get(f"{A}/website/pages/").data) == 4
+    assert len(c.get(f"{A}/website/pages/").data) == 5  # WEB-07 four pages + order-policy (CAT-32, v1.12)
     assert c.patch(f"{A}/website/pages/{p.id}/", {"body": "<p>x</p>"},
                    format="json").data["body"] == "<p>x</p>"
     assert c.get(f"{A}/website/pages/{p.id}/").status_code == 200

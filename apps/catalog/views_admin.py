@@ -4,21 +4,34 @@ reads, products.manage writes), audit on every write (ADM-10)."""
 import csv
 
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Count, Q, Sum
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
-from apps.accounts.permissions import require_by_method
+from apps.accounts.permissions import require, require_by_method
 from apps.core import audit, cache
 from apps.core.models import MediaKind
 
 from . import services
-from .models import Category, Product, ProductImage, SizeChart, SubCategory, Variant
+from .models import (
+    Category,
+    ColourSwatch,
+    Product,
+    ProductImage,
+    Review,
+    ReviewStatus,
+    SizeChart,
+    SubCategory,
+    Variant,
+)
 from .serializers import (
+    AdminReviewSerializer,
+    ColourSwatchSerializer,
     CategorySerializer,
     ImageSerializer,
     ProductRowSerializer,
@@ -285,3 +298,85 @@ class SizeChartViewSet(AuditedMixin, mixins.ListModelMixin, mixins.RetrieveModel
     audit_name = "SizeChart"
     http_method_names = ["get", "patch", "head", "options"]
 
+
+
+class ColourSwatchViewSet(AuditedMixin, viewsets.ModelViewSet):
+    """CAT-33 (v1.12): colour library CRUD. products.view reads (the product form needs it),
+    products.manage writes. Deleting a swatch never touches saved variants (they keep their hex)."""
+
+    permission_classes = [CatalogPermission]
+    serializer_class = ColourSwatchSerializer
+    queryset = ColourSwatch.objects.all()
+    pagination_class = None
+    audit_name = "ColourSwatch"
+
+    def perform_destroy(self, obj):
+        audit.log(self.request, "delete", "ColourSwatch", obj.pk, {"name": obj.name}, None)
+        obj.delete()
+
+    @action(detail=False, methods=["post"])
+    def reorder(self, request):
+        ids = [int(i) for i in request.data.get("ids") or [] if str(i).isdigit()]
+        for pos, sid in enumerate(ids):
+            ColourSwatch.objects.filter(pk=sid).update(sort=pos)
+        return Response(ColourSwatchSerializer(self.get_queryset(), many=True).data)
+
+
+class ReviewViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet):
+    """ADM-15 (v1.12): review moderation. Approve/reject change what the storefront shows
+    (REV-02/REV-03), so each one clears the public cache and is audit-logged (ADM-10)."""
+
+    permission_classes = [require("reviews.manage")]
+    serializer_class = AdminReviewSerializer
+
+    def get_queryset(self):
+        qs = Review.objects.select_related("product").prefetch_related("product__images__media")
+        q = self.request.query_params
+        if (st := q.get("status")) in ReviewStatus.values:
+            qs = qs.filter(status=st)
+        if t := q.get("q", "").strip():
+            qs = qs.filter(Q(name__icontains=t) | Q(comment__icontains=t)
+                           | Q(product__name__icontains=t))
+        if r := q.get("rating", ""):
+            if r.isdigit():
+                qs = qs.filter(rating=int(r))
+        return qs
+
+    def list(self, request, *args, **kwargs):
+        resp = super().list(request, *args, **kwargs)
+        counts = dict(Review.objects.values_list("status").annotate(n=Count("id")))
+        resp.data["counts"] = {s: counts.get(s, 0) for s in ReviewStatus.values}
+        return resp
+
+    def _moderate(self, ids, status_):
+        qs = Review.objects.filter(pk__in=ids)
+        if not ids or not qs.exists():
+            raise serializers.ValidationError({"ids": "Select at least one review."})
+        n = qs.update(status=status_, moderated_at=timezone.now())
+        audit.log(self.request, f"review_{status_}", "Review", ",".join(map(str, ids)), None,
+                  {"status": status_})
+        cache.invalidate()
+        return Response({"updated": n})
+
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        return self._moderate([self.get_object().pk], ReviewStatus.APPROVED)
+
+    @action(detail=True, methods=["post"])
+    def reject(self, request, pk=None):
+        return self._moderate([self.get_object().pk], ReviewStatus.REJECTED)
+
+    @action(detail=False, methods=["post"])
+    def bulk(self, request):
+        op = request.data.get("action")
+        if op not in ("approve", "reject"):
+            raise serializers.ValidationError({"action": "Unknown bulk action."})
+        ids = [int(i) for i in request.data.get("ids") or [] if str(i).isdigit()]
+        return self._moderate(ids, ReviewStatus.APPROVED if op == "approve"
+                              else ReviewStatus.REJECTED)
+
+    def perform_destroy(self, obj):
+        audit.log(self.request, "delete", "Review", obj.pk,
+                  {"product": obj.product_id, "name": obj.name, "rating": obj.rating}, None)
+        obj.delete()
+        cache.invalidate()

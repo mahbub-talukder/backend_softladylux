@@ -3,16 +3,27 @@
 Exact stock counts are never exposed: only availability, and "Only N left" at or below the
 low-stock threshold (CAT-11)."""
 
-from django.db.models import Count, Exists, Max, Min, OuterRef, Prefetch, Q
+from django.db.models import Avg, Count, Exists, IntegerField, Max, Min, OuterRef, Prefetch, Q, Subquery
+from django.db.models.functions import Coalesce
 
 from apps.core.models import SiteSettings
 
 from . import services
-from .models import Product, ProductImage, SubCategory, Variant
+from .models import Product, ProductImage, Review, ReviewStatus, SubCategory, Variant
+
+
+def _approved():
+    return Review.objects.filter(product=OuterRef("pk"), status=ReviewStatus.APPROVED).values("product")
 
 
 def products_qs():
+    # REV-03 (v1.12): approved-review average and count as subqueries, so listing joins
+    # (variant filters, distinct) can never skew them and there is no per-card query.
     return (Product.objects.filter(services.storefront())
+            .annotate(
+                rating_avg=Subquery(_approved().annotate(a=Avg("rating")).values("a")[:1]),
+                review_count=Coalesce(Subquery(_approved().annotate(n=Count("id")).values("n")[:1],
+                                               output_field=IntegerField()), 0))
             .select_related("category", "subcategory")
             .prefetch_related(
                 Prefetch("images", ProductImage.objects.select_related("media")),
@@ -47,6 +58,9 @@ def card(p: Product) -> dict:
                         if p.subcategory else None),
         "colors": colors, "sizes": sorted({v.size_label for v in variants if v.size_label}),
         "sold_out": sold_out,  # CAT-13
+        # REV-03 (v1.12): stars + count on cards and the product page (approved reviews only).
+        "rating": round(float(getattr(p, "rating_avg", None) or 0), 1),
+        "review_count": getattr(p, "review_count", 0) or 0,
         # CAT-12 Quick Add: enough to add the default variant, or to show an inline size picker.
         # sku and price: the cart line gets the real variant values (not '' or the product price).
         "variants": [{"id": v.id, "sku": v.sku, "size_label": v.size_label,
@@ -161,3 +175,19 @@ def facets(request) -> dict:
                                .values_list("collection", flat=True) if c}),
         "price": {"min": str(price["lo"] or 0), "max": str(price["hi"] or 0)},
     }
+
+
+def review(r: Review) -> dict:
+    """REV-02 (v1.12): public review shape. No IP, no customer id, no status."""
+    return {"id": r.id, "name": r.name, "rating": r.rating, "comment": r.comment,
+            "created_at": r.created_at.isoformat()}
+
+
+def review_summary(product: Product) -> dict:
+    """REV-02: average, count and 5..1 star breakdown of approved reviews."""
+    rows = dict(product.reviews.filter(status=ReviewStatus.APPROVED)
+                .values_list("rating").annotate(n=Count("id")))
+    total = sum(rows.values())
+    avg = sum(k * n for k, n in rows.items()) / total if total else 0
+    return {"rating": round(avg, 1), "count": total,
+            "breakdown": {str(k): rows.get(k, 0) for k in range(5, 0, -1)}}
